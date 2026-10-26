@@ -1,0 +1,12 @@
+Marque
+Copyright 2026 Jainesh Patel
+
+This product includes software developed by Jainesh Patel.
+
+The bundled model files are third-party works and are not covered by
+the Apache License 2.0 grant for this project:
+
+- Marque/ML/YOLOv3TinyInt8LUT.mlmodel — Apple Core ML model
+  (https://ml-assets.apple.com)
+- Marque/ML/Cars196.mlpackage and Marque/ML/cars196_labels.json —
+  converted from Hugging Face zededa/resnet50-cars (Stanford Cars 196)
