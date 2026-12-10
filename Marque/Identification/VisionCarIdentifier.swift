@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import os
 
 /// Detect (YOLO) → stabilize box → name the car with the selected classification mode.
 actor VisionCarIdentifier: CarIdentifier {

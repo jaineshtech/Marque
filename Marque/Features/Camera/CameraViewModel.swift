@@ -2,6 +2,7 @@ import AVFoundation
 import CoreGraphics
 import Observation
 import UIKit
+import os
 
 @Observable
 @MainActor
