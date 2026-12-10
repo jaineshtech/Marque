@@ -12,7 +12,16 @@ struct CameraView: View {
                 header
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
+                    .padding(.bottom, viewModel.usingMockIdentifier ? 10 : 8)
+
+                if !viewModel.usingMockIdentifier {
+                    ClassificationModeSwitch(
+                        mode: viewModel.classificationMode,
+                        onSelect: { viewModel.setClassificationMode($0) }
+                    )
+                    .padding(.horizontal, 12)
                     .padding(.bottom, 10)
+                }
 
                 viewfinder
                     .padding(.horizontal, 12)
@@ -59,10 +68,10 @@ struct CameraView: View {
                 .presentationBackground(MarqueColor.background)
             }
         }
-        .alert("On this phone", isPresented: $viewModel.showInfoAlert) {
+        .alert(identificationInfo.title, isPresented: $viewModel.showInfoAlert) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Marque matches cars entirely offline. Photos never leave this device.")
+            Text(identificationInfo.message)
         }
         .animation(.easeOut(duration: 0.25), value: viewModel.saveNotice)
     }
@@ -75,7 +84,9 @@ struct CameraView: View {
                 .textCase(.uppercase)
                 .foregroundStyle(MarqueColor.cardLight)
             Spacer()
-            OfflineBadge()
+            if viewModel.usingMockIdentifier {
+                OfflineBadge()
+            }
         }
     }
 
@@ -113,12 +124,12 @@ struct CameraView: View {
 
             VStack {
                 HStack {
-                    StatusPill(text: "Looking for a car…", pulsing: true)
+                    StatusPill(text: lookingStatus, pulsing: viewModel.classificationHold == nil)
                     Spacer()
                 }
                 .padding(14)
                 Spacer()
-                CoachingBanner(text: "Get the whole car in frame. It reads shape first, badge second.")
+                CoachingBanner(text: lookingCoaching)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 22)
             }
@@ -215,16 +226,77 @@ struct CameraView: View {
         .padding(32)
     }
 
+    private var lookingStatus: String {
+        switch viewModel.classificationHold {
+        case .none:
+            "Looking for a car…"
+        case .resolvingNetwork:
+            "Checking connection…"
+        case .offline:
+            "Waiting for a connection"
+        case .cloudFailed:
+            "Online request failed"
+        case .noCredentials:
+            "No API key for online"
+        }
+    }
+
+    private var lookingCoaching: String {
+        switch viewModel.classificationHold {
+        case .none:
+            "Get the whole car in frame. It reads shape first, badge second."
+        case .resolvingNetwork:
+            "The box is locked. Naming waits until the connection is known."
+        case .offline:
+            "Online only needs a connection. Switch to On device or Hybrid to name it here."
+        case .cloudFailed:
+            "The request failed. Marque tries again in a few seconds, with no on-device fallback."
+        case .noCredentials:
+            "Add a key in Secrets.plist, or switch to On device."
+        }
+    }
+
+    private var identificationInfo: (title: String, message: String) {
+        let provider = viewModel.cloudProviderName
+        switch viewModel.classificationMode {
+        case .onDevice:
+            return (
+                "On this phone",
+                "This mode matches cars entirely on device. Photos never leave the phone."
+            )
+        case .online:
+            if let provider {
+                return (
+                    "Online only",
+                    "The cropped car is sent to \(provider). A failed or offline request does not fall back to the on-device catalogue."
+                )
+            }
+            return (
+                "Online only",
+                "This mode needs an API key in Secrets.plist. Until then, a framed car is not named."
+            )
+        case .hybrid:
+            if let provider {
+                return (
+                    "Hybrid",
+                    "When connected, the crop goes to \(provider). If that fails or the phone is offline, the on-device catalogue answers."
+                )
+            }
+            return (
+                "Hybrid",
+                "No API key is set, so this mode uses the on-device catalogue."
+            )
+        }
+    }
+
     private var footer: some View {
         Group {
             switch viewModel.overlayState {
             case .looking:
                 if viewModel.usingMockIdentifier {
                     Label("Demo mode · mock identifier", systemImage: "cpu")
-                } else if viewModel.onlineIdentificationEnabled {
-                    Label("Online identification when connected", systemImage: "wifi")
                 } else {
-                    Label("196 models recognised on this phone", systemImage: "cpu")
+                    Label(modeFooter, systemImage: modeFooterIcon)
                 }
             case .locked(let result, _) where result.confidence == .unknown:
                 Text(result.source == .onDevice
@@ -235,7 +307,7 @@ struct CameraView: View {
             case .locked(let result, _):
                 switch result.source {
                 case .onDevice:
-                    Label("Matched on device, entirely offline", systemImage: "cpu")
+                    Label(onDeviceLockFooter, systemImage: "cpu")
                 case .online(let provider):
                     Label("Identified online with \(provider)", systemImage: "wifi")
                 }
@@ -247,6 +319,77 @@ struct CameraView: View {
         .foregroundStyle(Color.white.opacity(0.45))
         .labelStyle(.titleAndIcon)
         .symbolRenderingMode(.hierarchical)
+    }
+
+    private var onDeviceLockFooter: String {
+        switch viewModel.classificationMode {
+        case .onDevice:
+            "Matched on device, entirely offline"
+        case .hybrid:
+            "Hybrid used the on-device catalogue"
+        case .online:
+            "Matched on device"
+        }
+    }
+
+    private var modeFooter: String {
+        switch viewModel.classificationMode {
+        case .onDevice:
+            "On device · 196 models on this phone"
+        case .online:
+            if let provider = viewModel.cloudProviderName {
+                "Online only · \(provider), no on-device fallback"
+            } else {
+                "Online only · no API key"
+            }
+        case .hybrid:
+            if let provider = viewModel.cloudProviderName {
+                "Hybrid · \(provider) first, then this phone"
+            } else {
+                "Hybrid · on device until a key is added"
+            }
+        }
+    }
+
+    private var modeFooterIcon: String {
+        switch viewModel.classificationMode {
+        case .onDevice: "cpu"
+        case .online: "wifi"
+        case .hybrid: "arrow.triangle.branch"
+        }
+    }
+}
+
+private struct ClassificationModeSwitch: View {
+    let mode: ClassificationMode
+    var onSelect: (ClassificationMode) -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(ClassificationMode.allCases) { item in
+                Button {
+                    onSelect(item)
+                } label: {
+                    Text(item.title)
+                        .font(MarqueFont.label(11))
+                        .tracking(1.1)
+                        .textCase(.uppercase)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .foregroundStyle(item == mode ? MarqueColor.cameraChrome : Color.white.opacity(0.55))
+                        .background(item == mode ? Color.white : Color.clear)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(Color.white.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: MarqueRadius.sm, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: MarqueRadius.sm, style: .continuous)
+                .stroke(Color.white.opacity(0.28), lineWidth: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Classification mode")
     }
 }
 

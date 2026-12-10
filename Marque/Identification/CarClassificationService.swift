@@ -2,6 +2,7 @@ import CoreML
 import CoreVideo
 import Foundation
 import Vision
+import os
 
 struct ClassifiedLabel: Sendable, Equatable {
     var identifier: String
@@ -17,15 +18,27 @@ final class CarClassificationService: @unchecked Sendable {
         visionModel = try VNCoreMLModel(for: model)
     }
 
-    func classify(
-        pixelBuffer: CVPixelBuffer,
-        visionBox: CGRect
-    ) async throws -> [ClassifiedLabel] {
-        guard let cropped = VehicleImage.crop(pixelBuffer: pixelBuffer, visionBox: visionBox) else {
-            return []
-        }
+   func classify(
+    pixelBuffer: CVPixelBuffer,
+    visionBox: CGRect
+) async throws -> [ClassifiedLabel] {
+    let signposter = Self.signposter
+    let id = signposter.makeSignpostID()
+    let total = signposter.beginInterval("OnDeviceClassify", id: id)
 
-        return try await withCheckedThrowingContinuation { continuation in
+    let cropState = signposter.beginInterval("Crop", id: id)
+    guard let cropped = VehicleImage.crop(pixelBuffer: pixelBuffer, visionBox: visionBox) else {
+        signposter.endInterval("Crop", cropState, "empty")
+        signposter.endInterval("OnDeviceClassify", total, "empty crop")
+        return []
+    }
+    let width = CVPixelBufferGetWidth(cropped)
+    let height = CVPixelBufferGetHeight(cropped)
+    signposter.endInterval("Crop", cropState, "\(width)x\(height)")
+
+    let labels: [ClassifiedLabel]
+    do {
+        labels = try await withCheckedThrowingContinuation { continuation in
             let request = VNCoreMLRequest(model: visionModel) { request, error in
                 if let error {
                     continuation.resume(throwing: error)
@@ -34,16 +47,31 @@ final class CarClassificationService: @unchecked Sendable {
                 let labels = Self.topLabels(from: request.results ?? [], limit: 3)
                 continuation.resume(returning: labels)
             }
-            request.imageCropAndScaleOption = .centerCrop
+            request.imageCropAndScaleOption = .scaleFill
 
+            let inference = signposter.beginInterval("Inference", id: id, "\(width)x\(height)")
             let handler = VNImageRequestHandler(cvPixelBuffer: cropped, orientation: .up, options: [:])
             do {
                 try handler.perform([request])
+                signposter.endInterval("Inference", inference)
             } catch {
+                signposter.endInterval("Inference", inference, "failed")
                 continuation.resume(throwing: error)
             }
         }
+    } catch {
+        signposter.endInterval("OnDeviceClassify", total, "failed")
+        throw error
     }
+
+    if let top = labels.first {
+        signposter.emitEvent("TopLabel", id: id, "\(top.identifier) \(top.confidence)")
+        signposter.endInterval("OnDeviceClassify", total, "\(top.identifier)")
+    } else {
+        signposter.endInterval("OnDeviceClassify", total, "no labels")
+    }
+    return labels
+}
 
     private static func topLabels(from results: [Any], limit: Int) -> [ClassifiedLabel] {
         let classifications = results.compactMap { $0 as? VNClassificationObservation }
@@ -54,4 +82,11 @@ final class CarClassificationService: @unchecked Sendable {
         }
         return []
     }
+}
+
+extension CarClassificationService {
+    static let signposter = OSSignposter(
+        subsystem: "com.jainesh.marque",
+        category: .pointsOfInterest
+    )
 }

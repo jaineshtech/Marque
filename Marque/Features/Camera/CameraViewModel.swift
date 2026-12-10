@@ -14,7 +14,9 @@ final class CameraViewModel {
     private(set) var overlayState: OverlayState = .looking(box: nil)
     private(set) var permissionDenied = false
     private(set) var usingMockIdentifier = false
-    let onlineIdentificationEnabled: Bool
+    private(set) var classificationMode: ClassificationMode
+    private(set) var classificationHold: ClassificationHold?
+    let cloudProviderName: String?
     var showResultSheet = false
     var showInfoAlert = false
     var saveNotice: String?
@@ -42,7 +44,10 @@ final class CameraViewModel {
     }
 
     init(identifier: (any CarIdentifier)? = nil) {
-        onlineIdentificationEnabled = CloudCarCredentials.load() != nil
+        let credentials = CloudCarCredentials.load()
+        cloudProviderName = credentials?.provider.displayName
+        let mode: ClassificationMode = credentials == nil ? .onDevice : .hybrid
+        classificationMode = mode
         if let identifier {
             self.identifier = identifier
             usingMockIdentifier = identifier is MockCarIdentifier
@@ -52,7 +57,7 @@ final class CameraViewModel {
             usingMockIdentifier = true
             #else
             if VisionCarIdentifier.isAvailable,
-               let vision = try? VisionCarIdentifier() {
+               let vision = try? VisionCarIdentifier(mode: mode) {
                 self.identifier = vision
                 usingMockIdentifier = false
             } else {
@@ -60,6 +65,17 @@ final class CameraViewModel {
                 usingMockIdentifier = true
             }
             #endif
+        }
+    }
+
+    func setClassificationMode(_ mode: ClassificationMode) {
+        guard mode != classificationMode else { return }
+        classificationMode = mode
+        classificationHold = nil
+        showResultSheet = false
+        Task {
+            await identifier.setClassificationMode(mode)
+            overlayState = .looking(box: nil)
         }
     }
 
@@ -141,14 +157,20 @@ final class CameraViewModel {
         let step = await identifier.process(frame: buffer)
         switch step {
         case .scanning(let box):
+            classificationHold = nil
+            overlayState = .looking(box: box)
+        case .holding(let box, let reason):
+            classificationHold = reason
             overlayState = .looking(box: box)
         case .identified(let result, let box):
+            classificationHold = nil
             overlayState = .locked(result, box: box)
         }
     }
 
     private func restartScan() async {
         await identifier.reset()
+        classificationHold = nil
         overlayState = .looking(box: nil)
     }
 }

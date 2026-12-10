@@ -38,6 +38,12 @@ actor MockCarIdentifier: CarIdentifier {
         sessionStarted = nil
         emitted = nil
     }
+
+    func setClassificationMode(_ mode: ClassificationMode) async {
+        _ = mode
+        sessionStarted = nil
+        emitted = nil
+    }
 }
 
 extension MockCarIdentifier {

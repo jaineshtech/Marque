@@ -44,8 +44,8 @@ def ensure_deps() -> None:
 
 
 def stanford_cars_labels() -> list[str]:
-    """196 Stanford Cars class names (Make Model Year)."""
-    return [
+    """196 Stanford Cars class names sorted in ASCII order to match zededa/stanford-cars (imagefolder)."""
+    return sorted([
         "AM General Hummer SUV 2000",
         "Acura RL Sedan 2012",
         "Acura TL Sedan 2012",
@@ -242,13 +242,17 @@ def stanford_cars_labels() -> list[str]:
         "Volvo 240 Sedan 1993",
         "Volvo XC90 SUV 2007",
         "smart fortwo Convertible 2012",
-    ]
+    ])
 
 
 def download_onnx(cache_dir: Path) -> Path:
-    from huggingface_hub import hf_hub_download, list_repo_files
-
     cache_dir.mkdir(parents=True, exist_ok=True)
+    for name in ONNX_CANDIDATES:
+        local = cache_dir / name
+        if local.exists():
+            return local
+
+    from huggingface_hub import hf_hub_download, list_repo_files
     files = list_repo_files(HF_REPO)
     onnx_files = [f for f in files if f.endswith(".onnx")]
     print(f"    HF files with .onnx: {onnx_files or '(none)'}")
@@ -289,7 +293,8 @@ def convert(onnx_path: Path, output_dir: Path) -> Path:
 
         def forward(self, x: torch.Tensor) -> torch.Tensor:
             x = (x - self.mean) / self.std
-            return self.backbone(x)
+            logits = self.backbone(x)
+            return torch.softmax(logits, dim=1)
 
     print(f"    Converting {onnx_path} → Torch → Core ML…")
     backbone = onnx_to_torch(str(onnx_path))
@@ -337,11 +342,12 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
     package = args.output_dir / "Cars196.mlpackage"
     model = args.output_dir / "Cars196.mlmodel"
-    if package.exists() or model.exists():
+    if not args.force and (package.exists() or model.exists()):
         print("    Cars196 already present — skipping convert")
         write_labels_json(args.output_dir)
         return
