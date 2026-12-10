@@ -39,6 +39,9 @@ actor VisionCarIdentifier: CarIdentifier {
 
     init(mode: ClassificationMode = .hybrid) throws {
         self.mode = mode
+        let signposter = CarClassificationService.signposter
+        let loadState = signposter.beginInterval("ModelLoad")
+        defer { signposter.endInterval("ModelLoad", loadState) }
         detector = try CarDetectionService()
         classifier = try CarClassificationService()
         if let credentials = CloudCarCredentials.load() {

@@ -24,6 +24,7 @@ final class CameraViewModel {
     let camera = CameraSession()
     private let identifier: any CarIdentifier
     private var identifyTask: Task<Void, Never>?
+    private var emittedFirstID = false
 
     var currentResult: IdentificationResult? {
         if case .locked(let result, _) = overlayState { return result }
@@ -163,6 +164,10 @@ final class CameraViewModel {
             classificationHold = reason
             overlayState = .looking(box: box)
         case .identified(let result, let box):
+            if !emittedFirstID {
+                emittedFirstID = true
+                CarClassificationService.signposter.emitEvent("FirstID")
+            }
             classificationHold = nil
             overlayState = .locked(result, box: box)
         }
